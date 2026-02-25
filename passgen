@@ -1,0 +1,1060 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# passgen v1.0 — interactive password generator with i18n
+# Requires: coreutils (base64, sha256sum, shuf, tr)
+
+PROG="$(basename "$0")"
+VERSION="1.0"
+DEFAULT_LEN=24
+MIN_LEN=4
+MAX_LEN=128
+CONFIG_DIR="${HOME}/.config/passgen"
+CONFIG_FILE="${CONFIG_DIR}/config"
+
+# ══════════════════════════════════════════════════════════════════════════════
+# i18n
+# ══════════════════════════════════════════════════════════════════════════════
+UI_LANG=""
+
+declare -A I18N_EN=(
+  [password]="Password"
+  [base64]="Base64:"
+  [sha256]="SHA-256:"
+  [length]="Length:"
+  [charset]="Charset:"
+  [special]="Spec:"
+  [history]="History:"
+  [strength]="Strength:"
+  [db_safe]="DB-safe"
+  [str_excellent]="Excellent"
+  [str_strong]="Strong"
+  [str_good]="Good"
+  [str_medium]="Medium"
+  [str_weak]="Weak"
+  [charset_full]="A-z 0-9 @#!?_-."
+  [charset_alnum]="A-z 0-9"
+  [charset_db]="A-z 0-9 _.-"
+  [copied]=">>> Copied to clipboard"
+  [copy_err]="error"
+  [hk_new]="new"
+  [hk_copy]="copy"
+  [hk_length]="length"
+  [hk_special]="special"
+  [hk_history]="history"
+  [hk_base64]="base64"
+  [hk_sha256]="sha256"
+  [hk_help]="help"
+  [hk_quit]="quit"
+  [hk_lang]="lang"
+  [hk_db_new]="DB new"
+  [hk_db_copy]="DB+copy"
+  [presets_line]="Presets: 1=PIN(4) 2=8 3=12 4=16 5=24 6=32 7=48 8=64 | 9=simple 0=spec"
+  [help_title]="Help"
+  [help_controls]="Controls:"
+  [help_r]="Generate new password"
+  [help_c]="Copy password to clipboard"
+  [help_b]="Copy Base64"
+  [help_h]="Copy SHA-256"
+  [help_settings]="Settings:"
+  [help_plus]="Increase length (+4)"
+  [help_minus]="Decrease length (-4)"
+  [help_s]="Toggle special characters"
+  [help_l]="Switch language (EN/RU)"
+  [help_history]="History:"
+  [help_prev]="Previous password"
+  [help_next]="Next password"
+  [help_presets]="Presets:"
+  [help_presets_len]="Length: 4, 8, 12, 16, 24, 32, 48, 64"
+  [help_presets_mode]="Simple / With specials"
+  [help_db]="DB-safe (MySQL/MariaDB):"
+  [help_db_r]="Generate DB-safe password"
+  [help_db_c]="Generate DB-safe + copy"
+  [help_specials]="Special chars:"
+  [help_back]="Press any key to return..."
+  [cli_desc]="Interactive password generator"
+  [cli_usage]="Usage:"
+  [cli_tui]="Interactive mode (TUI)"
+  [cli_cmdline]="Command-line mode"
+  [cli_options]="Options:"
+  [cli_opt_length]="Password length (default: %d, range: %d-%d)"
+  [cli_opt_simple]="Letters and digits only (no specials)"
+  [cli_opt_db]="DB-safe password (MySQL/MariaDB compatible)"
+  [cli_opt_quiet]="Print only password"
+  [cli_opt_copy]="Copy to clipboard"
+  [cli_opt_nonl]="No trailing newline"
+  [cli_opt_interactive]="Force interactive mode"
+  [cli_opt_help]="Show this help"
+  [cli_specials]="Special chars:"
+  [cli_note]="Note: @ # ! ? may need quoting in URL/.env"
+  [cli_examples]="Examples:"
+  [cli_ex1]="Open interactive interface"
+  [cli_ex2]="Generate 32-char password and copy"
+  [cli_ex3]="Pipe password to another program"
+  [cli_ex4]="DB-safe password for MySQL"
+  [cli_err_len]="Error: length must be from %d to %d"
+  [cli_err_unknown]="Unknown argument:"
+  [cli_special_count]="Specials:"
+)
+
+declare -A I18N_RU=(
+  [password]="Пароль"
+  [base64]="Base64:"
+  [sha256]="SHA-256:"
+  [length]="Длина:"
+  [charset]="Набор:"
+  [special]="Спец:"
+  [history]="История:"
+  [strength]="Надёжность:"
+  [db_safe]="DB-safe"
+  [str_excellent]="Отличный"
+  [str_strong]="Сильный"
+  [str_good]="Хороший"
+  [str_medium]="Средний"
+  [str_weak]="Слабый"
+  [charset_full]="A-z 0-9 @#!?_-."
+  [charset_alnum]="A-z 0-9"
+  [charset_db]="A-z 0-9 _.-"
+  [copied]=">>> Скопировано в буфер"
+  [copy_err]="ошибка"
+  [hk_new]="новый"
+  [hk_copy]="копировать"
+  [hk_length]="длина"
+  [hk_special]="спецсимволы"
+  [hk_history]="история"
+  [hk_base64]="base64"
+  [hk_sha256]="sha256"
+  [hk_help]="справка"
+  [hk_quit]="выход"
+  [hk_lang]="язык"
+  [hk_db_new]="DB новый"
+  [hk_db_copy]="DB+копия"
+  [presets_line]="Пресеты: 1=ПИН(4) 2=8 3=12 4=16 5=24 6=32 7=48 8=64 | 9=простой 0=спец"
+  [help_title]="Справка"
+  [help_controls]="Управление:"
+  [help_r]="Сгенерировать новый пароль"
+  [help_c]="Копировать пароль в буфер"
+  [help_b]="Копировать Base64"
+  [help_h]="Копировать SHA-256"
+  [help_settings]="Настройки:"
+  [help_plus]="Увеличить длину (+4)"
+  [help_minus]="Уменьшить длину (-4)"
+  [help_s]="Вкл/выкл спецсимволы"
+  [help_l]="Переключить язык (EN/RU)"
+  [help_history]="История:"
+  [help_prev]="Предыдущий пароль"
+  [help_next]="Следующий пароль"
+  [help_presets]="Пресеты:"
+  [help_presets_len]="Длина: 4, 8, 12, 16, 24, 32, 48, 64"
+  [help_presets_mode]="Простой / Со спецсимволами"
+  [help_db]="DB-safe (MySQL/MariaDB):"
+  [help_db_r]="Сгенерировать DB-safe пароль"
+  [help_db_c]="Сгенерировать DB-safe + копировать"
+  [help_specials]="Спецсимволы:"
+  [help_back]="Нажмите любую клавишу для возврата..."
+  [cli_desc]="Интерактивный генератор паролей"
+  [cli_usage]="Использование:"
+  [cli_tui]="Интерактивный режим (TUI)"
+  [cli_cmdline]="Режим командной строки"
+  [cli_options]="Опции:"
+  [cli_opt_length]="Длина пароля (по умолчанию: %d, диапазон: %d-%d)"
+  [cli_opt_simple]="Только буквы и цифры (без спецсимволов)"
+  [cli_opt_db]="DB-safe пароль (совместимый с MySQL/MariaDB)"
+  [cli_opt_quiet]="Вывести только пароль"
+  [cli_opt_copy]="Скопировать в буфер обмена"
+  [cli_opt_nonl]="Без перевода строки в конце"
+  [cli_opt_interactive]="Принудительно интерактивный режим"
+  [cli_opt_help]="Показать эту справку"
+  [cli_specials]="Спецсимволы:"
+  [cli_note]="Примечание: @ # ! ? могут требовать кавычек в URL/.env"
+  [cli_examples]="Примеры:"
+  [cli_ex1]="Открыть интерактивный интерфейс"
+  [cli_ex2]="Сгенерировать 32-символьный пароль и скопировать"
+  [cli_ex3]="Передать пароль в другую программу"
+  [cli_ex4]="DB-safe пароль для MySQL"
+  [cli_err_len]="Ошибка: длина должна быть от %d до %d"
+  [cli_err_unknown]="Неизвестный аргумент:"
+  [cli_special_count]="Спецсимволов:"
+)
+
+t() {
+  local key="$1"
+  if [[ "$UI_LANG" == "ru" ]]; then
+    printf '%s' "${I18N_RU[$key]:-$key}"
+  else
+    printf '%s' "${I18N_EN[$key]:-$key}"
+  fi
+}
+
+load_lang() {
+  if [[ -f "$CONFIG_FILE" ]]; then
+    UI_LANG="$(grep -oP '^LANG=\K.*' "$CONFIG_FILE" 2>/dev/null || echo "")"
+  fi
+  if [[ "$UI_LANG" != "en" && "$UI_LANG" != "ru" ]]; then
+    UI_LANG=""
+  fi
+}
+
+save_lang() {
+  mkdir -p "$CONFIG_DIR"
+  echo "LANG=${UI_LANG}" > "$CONFIG_FILE"
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Colors and styles
+# ══════════════════════════════════════════════════════════════════════════════
+setup_colors() {
+  if [[ -t 1 ]]; then
+    RST=$'\033[0m'
+    BOLD=$'\033[1m'
+    DIM=$'\033[2m'
+    RED=$'\033[31m';    GREEN=$'\033[32m'
+    YELLOW=$'\033[33m'; BLUE=$'\033[34m'
+    MAGENTA=$'\033[35m'; CYAN=$'\033[36m'; WHITE=$'\033[37m'
+    BRED=$'\033[91m';   BGREEN=$'\033[92m'; BYELLOW=$'\033[93m'
+    BBLUE=$'\033[94m';  BMAGENTA=$'\033[95m'; BCYAN=$'\033[96m'
+  else
+    RST='' BOLD='' DIM=''
+    RED='' GREEN='' YELLOW='' BLUE='' MAGENTA='' CYAN='' WHITE=''
+    BRED='' BGREEN='' BYELLOW='' BBLUE='' BMAGENTA='' BCYAN=''
+  fi
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Terminal utilities
+# ══════════════════════════════════════════════════════════════════════════════
+goto()         { printf '\033[%d;%dH' "$1" "$2"; }
+clear_screen() { printf '\033[2J\033[H'; }
+hide_cursor()  { printf '\033[?25l'; }
+show_cursor()  { printf '\033[?25h'; }
+save_screen()  { printf '\033[?1049h'; }
+restore_screen() { printf '\033[?1049l'; }
+
+get_term_size() {
+  TERM_LINES=$(tput lines 2>/dev/null || echo 24)
+  TERM_COLS=$(tput cols 2>/dev/null || echo 80)
+}
+
+# Read a single keypress (handles escape sequences).
+# Sets the global variable KEY.
+# Uses null-byte delimiter so that Enter (\n or \r) is captured as data.
+read_key() {
+  KEY=""
+  IFS= read -rsn1 -d '' KEY || true
+  if [[ "$KEY" == $'\033' ]]; then
+    local rest=""
+    IFS= read -rsn2 -d '' -t 0.1 rest || true
+    KEY+="$rest"
+  fi
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Password generator
+# ══════════════════════════════════════════════════════════════════════════════
+
+CHARS_LOWER='abcdefghijklmnopqrstuvwxyz'
+CHARS_UPPER='ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+CHARS_DIGIT='0123456789'
+
+# Full special chars: 15 symbols
+# Safe everywhere: _ . ~ ^ , ( ) [ ] { } -
+# By user request: @ # ! ?
+# Excluded dangerous: $ ` \ ' " ; & | < > * % + = : /
+CHARS_SPECIAL='_.~^,()[]{}@#!?-'
+
+# DB-safe special chars (MySQL/MariaDB compatible)
+# Only: _ . -
+CHARS_DB_SPECIAL='_.-'
+
+random_chars() {
+  local charset="$1" count="$2"
+  tr -dc "$charset" < /dev/urandom 2>/dev/null | head -c "$count"
+}
+
+shuffle_string() {
+  local str="$1"
+  echo "$str" | fold -w1 | shuf | tr -d '\n'
+}
+
+# Generate password with guaranteed composition
+# $1=length $2=use_special(0/1) $3=db_safe(0/1)
+generate_password() {
+  local len=$1 use_special=${2:-1} db_safe=${3:-0}
+  local password="" remaining special_set
+
+  if [[ "$db_safe" -eq 1 ]]; then
+    special_set="$CHARS_DB_SPECIAL"
+  else
+    special_set="$CHARS_SPECIAL"
+  fi
+
+  local min_lower=2 min_upper=2 min_digit=2 min_special=0
+
+  if [[ "$use_special" -eq 1 ]]; then
+    if [[ "$len" -ge 20 ]]; then
+      min_special=4
+    elif [[ "$len" -ge 12 ]]; then
+      min_special=3
+    elif [[ "$len" -ge 8 ]]; then
+      min_special=2
+    else
+      min_special=1
+    fi
+  fi
+
+  local min_total=$((min_lower + min_upper + min_digit + min_special))
+  if [[ "$len" -lt "$min_total" ]]; then
+    min_lower=1; min_upper=1; min_digit=1
+    min_special=$((len > 4 && use_special == 1 ? 1 : 0))
+  fi
+
+  password+="$(random_chars "$CHARS_LOWER" "$min_lower")"
+  password+="$(random_chars "$CHARS_UPPER" "$min_upper")"
+  password+="$(random_chars "$CHARS_DIGIT" "$min_digit")"
+  if [[ "$min_special" -gt 0 ]]; then
+    password+="$(random_chars "$special_set" "$min_special")"
+  fi
+
+  remaining=$((len - ${#password}))
+  if [[ "$remaining" -gt 0 ]]; then
+    local full_charset="${CHARS_LOWER}${CHARS_UPPER}${CHARS_DIGIT}"
+    if [[ "$use_special" -eq 1 ]]; then
+      full_charset+="$special_set"
+    fi
+    password+="$(random_chars "$full_charset" "$remaining")"
+  fi
+
+  local result
+  result="$(shuffle_string "$password")"
+
+  while [[ "${result:0:1}" == "-" || "${result:0:1}" == "." ]]; do
+    result="$(shuffle_string "$password")"
+  done
+
+  printf '%s' "$result"
+}
+
+# Composition checks
+has_lower()   { [[ "$1" == *[a-z]* ]]; }
+has_upper()   { [[ "$1" == *[A-Z]* ]]; }
+has_digit()   { [[ "$1" == *[0-9]* ]]; }
+has_special() {
+  local p="$1" ch
+  for ((i=0; i<${#p}; i++)); do
+    ch="${p:$i:1}"
+    case "$ch" in
+      _|.|'~'|'^'|','|'('|')'|'['|']'|'{'|'}'|'@'|'#'|'!'|'?'|'-') return 0 ;;
+    esac
+  done
+  return 1
+}
+
+count_special() {
+  local p="$1" count=0 ch
+  for ((i=0; i<${#p}; i++)); do
+    ch="${p:$i:1}"
+    case "$ch" in
+      _|.|'~'|'^'|','|'('|')'|'['|']'|'{'|'}'|'@'|'#'|'!'|'?'|'-') count=$((count + 1)) ;;
+    esac
+  done
+  echo "$count"
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Clipboard
+# ══════════════════════════════════════════════════════════════════════════════
+copy_to_clipboard() {
+  local text="$1"
+  if command -v wl-copy &>/dev/null; then
+    printf '%s' "$text" | wl-copy 2>/dev/null && { echo "wl-copy"; return; }
+  fi
+  if command -v xclip &>/dev/null; then
+    printf '%s' "$text" | xclip -selection clipboard 2>/dev/null && { echo "xclip"; return; }
+  fi
+  if command -v pbcopy &>/dev/null; then
+    printf '%s' "$text" | pbcopy 2>/dev/null && { echo "pbcopy"; return; }
+  fi
+  echo ""
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# UI components
+# ══════════════════════════════════════════════════════════════════════════════
+draw_box() {
+  local row=$1 col=$2 width=$3 height=$4 title="${5:-}"
+  local i inner_w=$((width - 2))
+
+  goto "$row" "$col"
+  printf '%s+' "${CYAN}"
+  if [[ -n "$title" ]]; then
+    local title_display=" $title "
+    local title_len=${#title_display}
+    local pad_left=$(( (inner_w - title_len) / 2 ))
+    local pad_right=$(( inner_w - title_len - pad_left ))
+    printf '%s' "$(printf '%*s' "$pad_left" '' | tr ' ' '-')"
+    printf '%s' "${RST}${BOLD}${title_display}${RST}${CYAN}"
+    printf '%s' "$(printf '%*s' "$pad_right" '' | tr ' ' '-')"
+  else
+    printf '%*s' "$inner_w" '' | tr ' ' '-'
+  fi
+  printf '%s%s' "+" "${RST}"
+
+  for ((i = 1; i < height - 1; i++)); do
+    goto "$((row + i))" "$col"
+    printf '%s|%s%s%s|%s' "${CYAN}" "${RST}" "$(printf '%*s' "$inner_w" '')" "${CYAN}" "${RST}"
+  done
+
+  goto "$((row + height - 1))" "$col"
+  printf '%s+%s+%s' "${CYAN}" "$(printf '%*s' "$inner_w" '' | tr ' ' '-')" "${RST}"
+}
+
+draw_separator() {
+  local row=$1 col=$2 width=$3
+  local inner_w=$((width - 2))
+  goto "$row" "$col"
+  printf '%s+%s+%s' "${CYAN}" "$(printf '%*s' "$inner_w" '' | tr ' ' '-')" "${RST}"
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Language selection TUI (arrow-key navigation)
+# ══════════════════════════════════════════════════════════════════════════════
+# $1 = "first" (first run, must choose) or "switch" (can cancel with q/Esc)
+select_language() {
+  local mode="${1:-first}"
+  local box_w=44 box_h=10
+  get_term_size
+  local start_row=$(( (TERM_LINES - box_h) / 2 ))
+  local start_col=$(( (TERM_COLS - box_w) / 2 ))
+  if [[ $start_row -lt 1 ]]; then start_row=1; fi
+  if [[ $start_col -lt 1 ]]; then start_col=1; fi
+  local content_col=$((start_col + 4))
+  local items_row=$((start_row + 4))
+  local inner_w=$((box_w - 2))
+
+  local -a labels=("English" "Русский")
+  local -a codes=("en" "ru")
+  local sel=0
+
+  # Pre-select current language
+  if [[ "$UI_LANG" == "ru" ]]; then
+    sel=1
+  fi
+
+  local title
+  if [[ "$mode" == "first" ]]; then
+    title="PASSGEN v${VERSION}"
+  else
+    title="$(t help_l)"
+  fi
+
+  # Draw the full static frame once
+  clear_screen
+  draw_box "$start_row" "$start_col" "$box_w" "$box_h" "$title"
+
+  local row=$((start_row + 2))
+  goto "$row" "$content_col"
+  printf '%s' "${BOLD}Select language / Выберите язык${RST}"
+
+  row=$((start_row + box_h - 2))
+  goto "$row" "$content_col"
+  printf '%s' "${DIM}↑↓ / Enter${RST}"
+
+  # Redraw only the two menu items (no clear_screen — no flicker)
+  _draw_items() {
+    local i r
+    for i in 0 1; do
+      r=$((items_row + i))
+      goto "$r" "$((start_col + 1))"
+      printf '%*s' "$inner_w" ''
+      goto "$r" "$content_col"
+      if [[ $i -eq $sel ]]; then
+        printf '%s' "${BOLD}${BCYAN}  > ${labels[$i]}${RST}"
+      else
+        printf '%s' "${DIM}    ${labels[$i]}${RST}"
+      fi
+    done
+  }
+
+  _draw_items
+
+  while true; do
+    read_key
+
+    case "$KEY" in
+      $'\033[A'|k) # Up
+        if [[ $sel -gt 0 ]]; then sel=$((sel - 1)); fi
+        _draw_items
+        ;;
+      $'\033[B'|j) # Down
+        if [[ $sel -lt 1 ]]; then sel=$((sel + 1)); fi
+        _draw_items
+        ;;
+      $'\n'|$'\r') # Enter
+        UI_LANG="${codes[$sel]}"
+        save_lang
+        return
+        ;;
+      1)
+        UI_LANG="en"; save_lang; return
+        ;;
+      2)
+        UI_LANG="ru"; save_lang; return
+        ;;
+      q|Q|$'\033') # Esc / q — cancel (only in switch mode)
+        if [[ "$mode" == "switch" ]]; then
+          return
+        fi
+        ;;
+    esac
+  done
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Main screen
+# ══════════════════════════════════════════════════════════════════════════════
+PASSWORD=""
+PASSWORD_LEN=$DEFAULT_LEN
+USE_SPECIAL=1
+DB_SAFE_MODE=0
+COPIED_MSG=""
+HISTORY=()
+HISTORY_IDX=-1
+
+calculate_strength() {
+  local p="$1" len=${#1}
+  local classes=0 special_count
+
+  if has_lower "$p";   then classes=$((classes + 1)); fi
+  if has_upper "$p";   then classes=$((classes + 1)); fi
+  if has_digit "$p";   then classes=$((classes + 1)); fi
+  if has_special "$p"; then classes=$((classes + 1)); fi
+  special_count=$(count_special "$p")
+
+  local bar strength
+  if [[ "$classes" -ge 4 && "$len" -ge 20 && "$special_count" -ge 3 ]]; then
+    bar="############ "
+    strength="${BGREEN}$(t str_excellent)${RST}"
+  elif [[ "$classes" -ge 4 && "$len" -ge 16 ]]; then
+    bar="#########--- "
+    strength="${GREEN}$(t str_strong)${RST}"
+  elif [[ "$classes" -ge 3 && "$len" -ge 12 ]]; then
+    bar="######------ "
+    strength="${YELLOW}$(t str_good)${RST}"
+  elif [[ "$classes" -ge 2 && "$len" -ge 8 ]]; then
+    bar="###--------- "
+    strength="${BYELLOW}$(t str_medium)${RST}"
+  else
+    bar="#----------- "
+    strength="${RED}$(t str_weak)${RST}"
+  fi
+  echo "${DIM}[${RST}${BGREEN}${bar}${RST}${DIM}]${RST} ${strength}"
+}
+
+regenerate() {
+  PASSWORD="$(generate_password "$PASSWORD_LEN" "$USE_SPECIAL" "$DB_SAFE_MODE")"
+  COPIED_MSG=""
+  if [[ ${#HISTORY[@]} -eq 0 ]] || [[ "${HISTORY[-1]}" != "$PASSWORD" ]]; then
+    HISTORY+=("$PASSWORD")
+    HISTORY_IDX=$((${#HISTORY[@]} - 1))
+    if [[ ${#HISTORY[@]} -gt 50 ]]; then
+      HISTORY=("${HISTORY[@]:1}")
+      HISTORY_IDX=$((HISTORY_IDX - 1))
+    fi
+  fi
+}
+
+draw_ui() {
+  local box_w=72 box_h=22
+  get_term_size
+  local start_row=$(( (TERM_LINES - box_h) / 2 ))
+  local start_col=$(( (TERM_COLS - box_w) / 2 ))
+  if [[ $start_row -lt 1 ]]; then start_row=1; fi
+  if [[ $start_col -lt 1 ]]; then start_col=1; fi
+
+  local inner_w=$((box_w - 4))
+  local content_col=$((start_col + 2))
+
+  clear_screen
+
+  draw_box "$start_row" "$start_col" "$box_w" "$box_h" "PASSGEN v${VERSION}"
+
+  local row=$((start_row + 2))
+
+  # Password label
+  goto "$row" "$content_col"
+  printf '%s' "${DIM}$(t password):${RST}"
+  if [[ "$DB_SAFE_MODE" -eq 1 ]]; then
+    printf ' %s' "${BOLD}${BBLUE}[$(t db_safe)]${RST}"
+  fi
+  row=$((row + 1))
+  goto "$row" "$content_col"
+
+  local colored_pass="" ch
+  for ((i=0; i<${#PASSWORD}; i++)); do
+    ch="${PASSWORD:$i:1}"
+    if [[ "$ch" =~ [a-z] ]]; then
+      colored_pass+="${WHITE}${ch}"
+    elif [[ "$ch" =~ [A-Z] ]]; then
+      colored_pass+="${BCYAN}${ch}"
+    elif [[ "$ch" =~ [0-9] ]]; then
+      colored_pass+="${BYELLOW}${ch}"
+    else
+      colored_pass+="${BMAGENTA}${ch}"
+    fi
+  done
+  printf '%s%s' "${BOLD}${colored_pass}${RST}"
+  row=$((row + 2))
+
+  draw_separator "$row" "$start_col" "$box_w"
+  row=$((row + 1))
+
+  # Base64
+  local b64
+  b64="$(printf '%s' "$PASSWORD" | base64 -w0 2>/dev/null || printf '%s' "$PASSWORD" | base64 | tr -d '\n')"
+  goto "$row" "$content_col"
+  printf '%s%-9s%s%s' "${DIM}" "$(t base64)" "${RST}" "${DIM}${b64:0:$((inner_w - 10))}${RST}"
+  if [[ ${#b64} -gt $((inner_w - 10)) ]]; then
+    printf '%s' "${DIM}...${RST}"
+  fi
+  row=$((row + 1))
+
+  # SHA-256
+  local sha
+  sha="$(printf '%s' "$PASSWORD" | sha256sum | cut -d' ' -f1)"
+  goto "$row" "$content_col"
+  printf '%s%-9s%s%s' "${DIM}" "$(t sha256)" "${RST}" "${DIM}${sha:0:$((inner_w - 10))}${RST}"
+  if [[ ${#sha} -gt $((inner_w - 10)) ]]; then
+    printf '%s' "${DIM}...${RST}"
+  fi
+  row=$((row + 2))
+
+  draw_separator "$row" "$start_col" "$box_w"
+  row=$((row + 1))
+
+  # Stats
+  local special_count
+  special_count=$(count_special "$PASSWORD")
+  goto "$row" "$content_col"
+  printf '%s' "${DIM}$(t length)${RST} ${BOLD}${PASSWORD_LEN}${RST}"
+  printf '%s' "  ${DIM}|${RST}  "
+  printf '%s' "${DIM}$(t charset)${RST} "
+  if [[ "$DB_SAFE_MODE" -eq 1 ]]; then
+    printf '%s' "${BBLUE}$(t charset_db)${RST}"
+  elif [[ "$USE_SPECIAL" -eq 1 ]]; then
+    printf '%s' "${GREEN}$(t charset_full)${RST}"
+  else
+    printf '%s' "${YELLOW}$(t charset_alnum)${RST}"
+  fi
+  printf '%s' "  ${DIM}|${RST}  "
+  printf '%s' "${DIM}$(t special)${RST} ${BMAGENTA}${special_count}${RST}"
+  printf '%s' "  ${DIM}|${RST}  "
+  printf '%s' "${DIM}$(t history)${RST} $((HISTORY_IDX + 1))/${#HISTORY[@]}"
+  row=$((row + 1))
+
+  # Strength
+  goto "$row" "$content_col"
+  printf '%s' "${DIM}$(t strength)${RST} $(calculate_strength "$PASSWORD")"
+  row=$((row + 2))
+
+  draw_separator "$row" "$start_col" "$box_w"
+  row=$((row + 1))
+
+  # Copied message
+  goto "$row" "$content_col"
+  if [[ -n "$COPIED_MSG" ]]; then
+    printf '%s' "${BGREEN}$(t copied)${RST} ${DIM}(${COPIED_MSG})${RST}"
+  else
+    printf '%*s' "$inner_w" ''
+  fi
+  row=$((row + 2))
+
+  draw_separator "$row" "$start_col" "$box_w"
+  row=$((row + 1))
+
+  # Hotkeys row 1
+  goto "$row" "$content_col"
+  printf '%s' "${BOLD}r${RST}${DIM} $(t hk_new)${RST}   "
+  printf '%s' "${BOLD}c${RST}${DIM} $(t hk_copy)${RST}   "
+  printf '%s' "${BOLD}+/-${RST}${DIM} $(t hk_length)${RST}   "
+  printf '%s' "${BOLD}s${RST}${DIM} $(t hk_special)${RST}   "
+  printf '%s' "${BOLD}</${RST}${DIM}>${RST}${DIM} $(t hk_history)${RST}"
+  row=$((row + 1))
+
+  # Hotkeys row 2
+  goto "$row" "$content_col"
+  printf '%s' "${BOLD}R${RST}${DIM} $(t hk_db_new)${RST}   "
+  printf '%s' "${BOLD}C${RST}${DIM} $(t hk_db_copy)${RST}   "
+  printf '%s' "${BOLD}l${RST}${DIM} $(t hk_lang)${RST}   "
+  printf '%s' "${BOLD}?${RST}${DIM} $(t hk_help)${RST}   "
+  printf '%s' "${BOLD}q${RST}${DIM} $(t hk_quit)${RST}"
+
+  # Presets footer
+  goto "$((start_row + box_h))" "$start_col"
+  printf '%s' "${DIM}$(t presets_line)${RST}"
+}
+
+show_help() {
+  clear_screen
+  local box_w=64 box_h=28
+  get_term_size
+  local start_row=$(( (TERM_LINES - box_h) / 2 ))
+  local start_col=$(( (TERM_COLS - box_w) / 2 ))
+  if [[ $start_row -lt 1 ]]; then start_row=1; fi
+  if [[ $start_col -lt 1 ]]; then start_col=1; fi
+
+  local content_col=$((start_col + 2))
+
+  draw_box "$start_row" "$start_col" "$box_w" "$box_h" "$(t help_title)"
+
+  local row=$((start_row + 2))
+  local -a help_lines=(
+    "${BOLD}$(t help_controls)${RST}"
+    "  ${BCYAN}r${RST}, ${BCYAN}Enter${RST}, ${BCYAN}Space${RST}    $(t help_r)"
+    "  ${BCYAN}c${RST}                     $(t help_c)"
+    "  ${BCYAN}b${RST}                     $(t help_b)"
+    "  ${BCYAN}h${RST}                     $(t help_h)"
+    ""
+    "${BOLD}$(t help_settings)${RST}"
+    "  ${BCYAN}+${RST} / ${BCYAN}=${RST}                $(t help_plus)"
+    "  ${BCYAN}-${RST}                     $(t help_minus)"
+    "  ${BCYAN}s${RST}                     $(t help_s)"
+    "  ${BCYAN}l${RST}                     $(t help_l)"
+    ""
+    "${BOLD}$(t help_history)${RST}"
+    "  ${BCYAN}<${RST} / ${BCYAN}p${RST}                $(t help_prev)"
+    "  ${BCYAN}>${RST} / ${BCYAN}n${RST}                $(t help_next)"
+    ""
+    "${BOLD}$(t help_db)${RST}"
+    "  ${BCYAN}R${RST} (Shift+r)           $(t help_db_r)"
+    "  ${BCYAN}C${RST} (Shift+c)           $(t help_db_c)"
+    ""
+    "${BOLD}$(t help_presets)${RST}"
+    "  ${BCYAN}1${RST}-${BCYAN}8${RST}                  $(t help_presets_len)"
+    "  ${BCYAN}9${RST}/${BCYAN}0${RST}                  $(t help_presets_mode)"
+    ""
+    "${BOLD}$(t help_specials)${RST} ${BMAGENTA}_ . ~ ^ , ( ) [ ] { } @ # ! ? -${RST}"
+    ""
+    "${DIM}$(t help_back)${RST}"
+  )
+
+  local line
+  for line in "${help_lines[@]}"; do
+    goto "$row" "$content_col"
+    printf '%b' "$line"
+    row=$((row + 1))
+  done
+
+  read_key
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CLI mode
+# ══════════════════════════════════════════════════════════════════════════════
+usage() {
+  local len_desc
+  # shellcheck disable=SC2059
+  len_desc="$(printf "$(t cli_opt_length)" "$DEFAULT_LEN" "$MIN_LEN" "$MAX_LEN")"
+
+  cat <<EOF
+${BOLD}$PROG v$VERSION${RST} — $(t cli_desc)
+
+${BOLD}$(t cli_usage)${RST}
+  $PROG              $(t cli_tui)
+  $PROG [options]    $(t cli_cmdline)
+
+${BOLD}$(t cli_options)${RST}
+  -l, --length N     $len_desc
+  -s, --simple       $(t cli_opt_simple)
+  -d, --db-safe      $(t cli_opt_db)
+  -q, --quiet        $(t cli_opt_quiet)
+  -c, --copy         $(t cli_opt_copy)
+  -n, --no-newline   $(t cli_opt_nonl)
+  -i, --interactive  $(t cli_opt_interactive)
+  -h, --help         $(t cli_opt_help)
+
+${BOLD}$(t cli_specials)${RST} _ . ~ ^ , ( ) [ ] { } @ # ! ? -
+  $(t cli_note)
+
+${BOLD}$(t cli_examples)${RST}
+  $PROG              $(t cli_ex1)
+  $PROG -l 32 -c     $(t cli_ex2)
+  $PROG -q | cmd     $(t cli_ex3)
+  $PROG -d -l 32     $(t cli_ex4)
+EOF
+}
+
+cli_mode() {
+  local len=$PASSWORD_LEN use_special=$USE_SPECIAL db_safe=0
+  local quiet=0 do_copy=0 no_nl=0
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -l|--length) len="${2:-$DEFAULT_LEN}"; shift 2 ;;
+      -s|--simple) use_special=0; shift ;;
+      -d|--db-safe) db_safe=1; use_special=1; shift ;;
+      -q|--quiet) quiet=1; shift ;;
+      -c|--copy) do_copy=1; shift ;;
+      -n|--no-newline) no_nl=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      -i|--interactive) return 1 ;;
+      *)
+        echo "$(t cli_err_unknown) $1" >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  if ! [[ "$len" =~ ^[0-9]+$ ]] || [[ "$len" -lt $MIN_LEN ]] || [[ "$len" -gt $MAX_LEN ]]; then
+    # shellcheck disable=SC2059
+    printf "$(t cli_err_len)\n" "$MIN_LEN" "$MAX_LEN" >&2
+    exit 2
+  fi
+
+  local password
+  password="$(generate_password "$len" "$use_special" "$db_safe")"
+
+  if [[ "$quiet" -eq 1 ]]; then
+    if [[ "$no_nl" -eq 1 ]]; then
+      printf '%s' "$password"
+    else
+      printf '%s\n' "$password"
+    fi
+  else
+    local b64 sha special_count label
+    b64="$(printf '%s' "$password" | base64 -w0 2>/dev/null || printf '%s' "$password" | base64 | tr -d '\n')"
+    sha="$(printf '%s' "$password" | sha256sum | cut -d' ' -f1)"
+    special_count=$(count_special "$password")
+
+    echo ""
+    label="$(t password)"
+    if [[ "$db_safe" -eq 1 ]]; then
+      label+=" ${BBLUE}[$(t db_safe)]${RST}"
+    fi
+    echo "${BOLD}${label}${RST}    $password"
+    echo "${DIM}$(t base64)${RST}    $b64"
+    echo "${DIM}$(t sha256)${RST}   $sha"
+    echo ""
+    echo "${DIM}$(t length) ${len} | $(t cli_special_count) ${special_count}${RST}"
+    echo ""
+  fi
+
+  if [[ "$do_copy" -eq 1 ]]; then
+    local method
+    method="$(copy_to_clipboard "$password")"
+    if [[ -n "$method" && "$quiet" -eq 0 ]]; then
+      echo "${GREEN}$(t copied) ($method)${RST}"
+    fi
+  fi
+
+  exit 0
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Interactive mode
+# ══════════════════════════════════════════════════════════════════════════════
+OLD_STTY=""
+
+cleanup_interactive() {
+  show_cursor
+  restore_screen
+  if [[ -n "$OLD_STTY" ]]; then
+    stty "$OLD_STTY" 2>/dev/null || true
+  fi
+  printf '%s' "${RST}"
+}
+
+interactive_mode() {
+  if [[ ! -t 0 ]] || [[ ! -t 1 ]]; then
+    echo "Error: interactive mode requires a terminal" >&2
+    exit 1
+  fi
+
+  OLD_STTY=$(stty -g)
+  trap cleanup_interactive EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  save_screen
+  hide_cursor
+  stty -echo -icanon
+
+  # First-run language selection
+  if [[ -z "$UI_LANG" ]]; then
+    select_language "first"
+  fi
+
+  regenerate
+  draw_ui
+
+  local method b64 sha
+  while true; do
+    read_key
+
+    case "$KEY" in
+      q|Q|й|Й)
+        break
+        ;;
+
+      # --- Normal regenerate ---
+      r|к|$'\n'|$'\r'|' ')
+        DB_SAFE_MODE=0
+        regenerate
+        draw_ui
+        ;;
+
+      # --- DB-safe regenerate (Shift+R) ---
+      R|К)
+        DB_SAFE_MODE=1
+        USE_SPECIAL=1
+        regenerate
+        draw_ui
+        ;;
+
+      # --- Normal copy ---
+      c|с)
+        method="$(copy_to_clipboard "$PASSWORD")"
+        COPIED_MSG="${method:-$(t copy_err)}"
+        draw_ui
+        ;;
+
+      # --- DB-safe generate + copy (Shift+C) ---
+      C|С)
+        DB_SAFE_MODE=1
+        USE_SPECIAL=1
+        regenerate
+        method="$(copy_to_clipboard "$PASSWORD")"
+        COPIED_MSG="$(t db_safe) (${method:-$(t copy_err)})"
+        draw_ui
+        ;;
+
+      b|и)
+        b64="$(printf '%s' "$PASSWORD" | base64 -w0 2>/dev/null || printf '%s' "$PASSWORD" | base64 | tr -d '\n')"
+        method="$(copy_to_clipboard "$b64")"
+        COPIED_MSG="base64 ($method)"
+        draw_ui
+        ;;
+
+      B|И)
+        DB_SAFE_MODE=1
+        USE_SPECIAL=1
+        regenerate
+        b64="$(printf '%s' "$PASSWORD" | base64 -w0 2>/dev/null || printf '%s' "$PASSWORD" | base64 | tr -d '\n')"
+        method="$(copy_to_clipboard "$b64")"
+        COPIED_MSG="$(t db_safe) base64 ($method)"
+        draw_ui
+        ;;
+
+      h|р)
+        sha="$(printf '%s' "$PASSWORD" | sha256sum | cut -d' ' -f1)"
+        method="$(copy_to_clipboard "$sha")"
+        COPIED_MSG="sha256 ($method)"
+        draw_ui
+        ;;
+
+      H|Р)
+        DB_SAFE_MODE=1
+        USE_SPECIAL=1
+        regenerate
+        sha="$(printf '%s' "$PASSWORD" | sha256sum | cut -d' ' -f1)"
+        method="$(copy_to_clipboard "$sha")"
+        COPIED_MSG="$(t db_safe) sha256 ($method)"
+        draw_ui
+        ;;
+
+      +|=)
+        if [[ $PASSWORD_LEN -lt $MAX_LEN ]]; then
+          PASSWORD_LEN=$((PASSWORD_LEN + 4))
+        fi
+        regenerate
+        draw_ui
+        ;;
+      -)
+        if [[ $PASSWORD_LEN -gt $MIN_LEN ]]; then
+          PASSWORD_LEN=$((PASSWORD_LEN - 4))
+        fi
+        if [[ $PASSWORD_LEN -lt $MIN_LEN ]]; then
+          PASSWORD_LEN=$MIN_LEN
+        fi
+        regenerate
+        draw_ui
+        ;;
+
+      s|S|ы|Ы)
+        USE_SPECIAL=$((1 - USE_SPECIAL))
+        DB_SAFE_MODE=0
+        regenerate
+        draw_ui
+        ;;
+
+      # Language switch
+      l|д)
+        select_language "switch"
+        draw_ui
+        ;;
+
+      $'\033[D'|p|з|'<'|',')
+        if [[ $HISTORY_IDX -gt 0 ]]; then
+          HISTORY_IDX=$((HISTORY_IDX - 1))
+          PASSWORD="${HISTORY[$HISTORY_IDX]}"
+          COPIED_MSG=""
+          draw_ui
+        fi
+        ;;
+      $'\033[C'|n|т|'>'|'.')
+        if [[ $HISTORY_IDX -lt $((${#HISTORY[@]} - 1)) ]]; then
+          HISTORY_IDX=$((HISTORY_IDX + 1))
+          PASSWORD="${HISTORY[$HISTORY_IDX]}"
+          COPIED_MSG=""
+          draw_ui
+        fi
+        ;;
+
+      1) PASSWORD_LEN=4;  USE_SPECIAL=0; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      2) PASSWORD_LEN=8;  DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      3) PASSWORD_LEN=12; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      4) PASSWORD_LEN=16; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      5) PASSWORD_LEN=24; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      6) PASSWORD_LEN=32; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      7) PASSWORD_LEN=48; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      8) PASSWORD_LEN=64; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      9) USE_SPECIAL=0; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      0) USE_SPECIAL=1; DB_SAFE_MODE=0; regenerate; draw_ui ;;
+      '?')
+        show_help
+        draw_ui
+        ;;
+    esac
+  done
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Main
+# ══════════════════════════════════════════════════════════════════════════════
+main() {
+  setup_colors
+  load_lang
+
+  # Default to English for CLI if no language set yet
+  if [[ -z "$UI_LANG" ]]; then
+    UI_LANG="en"
+  fi
+
+  if [[ $# -gt 0 ]]; then
+    local arg
+    for arg in "$@"; do
+      if [[ "$arg" == "-i" || "$arg" == "--interactive" ]]; then
+        interactive_mode
+        exit 0
+      fi
+    done
+    cli_mode "$@"
+  fi
+
+  if [[ -t 0 ]] && [[ -t 1 ]]; then
+    interactive_mode
+  else
+    cli_mode -q
+  fi
+}
+
+main "$@"
